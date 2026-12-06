@@ -7,7 +7,11 @@
   .head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: linear-gradient(#4aa3f0,#2f7be0); color: #fff; }
   .head h1 { font-size: 13px; margin: 0; flex: 1; }
   .head button { background: rgba(255,255,255,.2); border: none; color: #fff; padding: 4px 8px; border-radius: 3px; cursor: pointer; }
-  .list { max-height: 340px; overflow-y: auto; }
+  .tabs { display: flex; flex-wrap: nowrap; gap: 4px; padding: 6px 10px; background: #fff; border-bottom: 1px solid #e6e8ea; overflow-x: auto; }
+  .tab { flex: none; padding: 3px 8px; border: 1px solid #d5dbe6; border-radius: 12px; background: #f7f9fc; color: #556080; font-size: 11px; cursor: pointer; white-space: nowrap; }
+  .tab.active { background: #2f7be0; border-color: #2f7be0; color: #fff; font-weight: 600; }
+  .group-head { padding: 5px 12px; font-size: 11px; font-weight: 600; color: #556080; background: #f0f3f8; border-bottom: 1px solid #e6e8ea; }
+  .list { max-height: 320px; overflow-y: auto; }
   .item { display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-bottom: 1px solid #e6e8ea; background: #fff; }
   .item:hover { background: #f2f8ff; }
   .item input { margin: 0; }
@@ -34,7 +38,8 @@
 .cats input{width:14px;height:14px;cursor:pointer}
 .custom-row{margin-bottom:8px}
 .custom-row label{display:block;font-size:11px;color:#667;margin-bottom:4px}
-.custom-row input{width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid #d5dbe6;border-radius:4px;font-size:12px}
+.custom-row input,.custom-row textarea{width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid #d5dbe6;border-radius:4px;font-size:12px;font-family:inherit}
+.custom-row textarea{resize:vertical}
 .size-row{display:flex;align-items:center;gap:6px;font-size:12px;color:#556080}
 .size-row input{width:56px;padding:4px 6px;border:1px solid #d5dbe6;border-radius:4px;font-size:12px}
 .settings .saved{font-size:10px;color:#0f9d6b;margin-top:6px;height:12px}
@@ -68,6 +73,7 @@
     </div>
     <div class="saved" id="saved"></div>
   </div>
+  <div id="tabs" class="tabs" style="display:none"></div>
   <div id="list" class="list"></div>
   <div class="foot">
     <button id="selAll">全选</button>

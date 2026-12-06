@@ -7,17 +7,25 @@
   const MEDIA_URL = /\.(m3u8|mpd|mp4|m4v|webm|mkv|mov|flv|avi|ts|m4s|m4a|mp3|aac|ogg|wav|opus)(\?|$)/i;
   const MEDIA_MIME = /(mpegurl|dash\+xml|video\/|audio\/)/i;
   const seen = new Set();
+  let lastHref = location.href;
 
-  const post = (url, mime) => {
+  const post = (rawUrl, mime) => {
     try {
-      if (!url || typeof url !== 'string') return;
-      if (url.startsWith('blob:') || url.startsWith('data:')) return;
+      if (location.href !== lastHref) {
+        lastHref = location.href;
+        seen.clear();
+      }
+      if (!rawUrl || typeof rawUrl !== 'string') return;
+      if (rawUrl.startsWith('blob:') || rawUrl.startsWith('data:')) return;
+      let url = rawUrl;
+      try { url = new URL(rawUrl, location.href).href; } catch (e) { return; }
+      if (!/^https?:/i.test(url)) return;
       const isMedia = MEDIA_URL.test(url) || MEDIA_MIME.test(mime || '');
       if (!isMedia) return;
       if (/\.(ts|m4s)(\?|$)/i.test(url)) return;   // 分片太吵，不逐个报
       if (seen.has(url)) return;
       seen.add(url);
-      window.postMessage({ __freedm: true, url: String(url), mime: mime || '' }, '*');
+      window.postMessage({ __freedm: true, url, mime: mime || '' }, '*');
     } catch (e) {}
   };
 
@@ -41,14 +49,17 @@
   const _open = XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open = function (method, url) {
     try {
-      this.__freedmUrl = url;
-      post(url);
-      this.addEventListener('load', function () {
-        try {
-          const ct = this.getResponseHeader && this.getResponseHeader('content-type');
-          if (ct && MEDIA_MIME.test(ct)) post(this.__freedmUrl, ct);
-        } catch (e) {}
-      });
+      this.__freedmUrl = typeof url === 'string' ? url : String(url || '');
+      post(this.__freedmUrl);
+      if (!this.__freedmBound) {
+        this.__freedmBound = true;
+        this.addEventListener('load', function () {
+          try {
+            const ct = this.getResponseHeader && this.getResponseHeader('content-type');
+            if (ct && MEDIA_MIME.test(ct)) post(this.responseURL || this.__freedmUrl, ct);
+          } catch (e) {}
+        });
+      }
     } catch (e) {}
     return _open.apply(this, arguments);
   };
@@ -67,17 +78,35 @@
   function scanAll() { try { document.querySelectorAll('video, audio').forEach(scanMediaEl); } catch (e) {} }
   let scans = 0;
   const iv = setInterval(() => { scanAll(); if (++scans > 15) { clearInterval(iv); setInterval(scanAll, 5000); } }, 2000);
-  if (document.readyState !== 'loading') scanAll();
-  else document.addEventListener('DOMContentLoaded', scanAll);
+  // 3b) 回溯扫描注入前已经发出的媒体/清单请求（解决 document_idle 漏抓早期 m3u8/mpd/mp4）
+  function scanPerformance() {
+    try {
+      if (!window.performance || !performance.getEntriesByType) return;
+      const entries = performance.getEntriesByType('resource') || [];
+      for (const e of entries) {
+        if (e && e.name) post(e.name);
+      }
+    } catch (e) {}
+  }
 
-  // 4) MutationObserver：动态插入的播放器立即扫
+  if (document.readyState !== 'loading') { scanAll(); scanPerformance(); }
+  else document.addEventListener('DOMContentLoaded', () => { scanAll(); scanPerformance(); });
+
+  // 4) MutationObserver：动态插入的播放器或 src 属性变化立即扫
   try {
     new MutationObserver((muts) => {
-      for (const m of muts) for (const n of m.addedNodes) {
-        if (n.nodeType !== 1) continue;
-        if (n.tagName === 'VIDEO' || n.tagName === 'AUDIO') scanMediaEl(n);
-        else if (n.querySelectorAll) n.querySelectorAll('video, audio').forEach(scanMediaEl);
+      for (const m of muts) {
+        if (m.type === 'attributes' && m.target) {
+          if (m.target.tagName === 'VIDEO' || m.target.tagName === 'AUDIO') scanMediaEl(m.target);
+          else if (m.target.tagName === 'SOURCE' && m.target.parentElement) scanMediaEl(m.target.parentElement);
+          continue;
+        }
+        for (const n of m.addedNodes) {
+          if (n.nodeType !== 1) continue;
+          if (n.tagName === 'VIDEO' || n.tagName === 'AUDIO') scanMediaEl(n);
+          else if (n.querySelectorAll) n.querySelectorAll('video, audio').forEach(scanMediaEl);
+        }
       }
-    }).observe(document.documentElement, { childList: true, subtree: true });
+    }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
   } catch (e) {}
 })();

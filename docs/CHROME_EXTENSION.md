@@ -4,7 +4,7 @@
 
 ## 1. 下载插件
 
-[点击下载独立插件 ZIP](https://github.com/yangshulin2333/tdm-fast-modified-test/releases/download/v1.0.0-test.1/TDM-Fast-Chrome-extension-4.0.0.zip)
+[点击下载独立插件 ZIP](https://github.com/shebing8/tdm-fast-modified-test/releases/download/v1.0.0-test.1/TDM-Fast-Chrome-extension-4.0.0.zip)
 
 插件名称为 **TDM Fast 资源嗅探**，插件版本 **4.0.0**；桌面程序版本是 1.0.0，二者版本号不同是正常的。此包直接提取自已发布的完整包，插件代码未修改。插件界面沿用中文，英文版教程提供按钮对照。
 

@@ -4,7 +4,7 @@ const FREEDM_ENDPOINT = 'http://127.0.0.1:37651/capture';
 
 // Video platforms handled by yt-dlp on the desktop side. When the user is on
 // one of these pages, we offer to download the video via the page URL.
-const VIDEO_PLATFORMS = /(^|\.)(youtube\.com|youtu\.be|twitter\.com|x\.com|reddit\.com|redd\.it|tiktok\.com|vimeo\.com|bilibili\.com|facebook\.com|instagram\.com|twitch\.tv|dailymotion\.com)$/i;
+const VIDEO_PLATFORMS = /(^|\.)(youtube\.com|youtu\.be|twitter\.com|x\.com|reddit\.com|redd\.it|tiktok\.com|douyin\.com|vimeo\.com|bilibili\.com|acfun\.cn|facebook\.com|instagram\.com|twitch\.tv|dailymotion\.com)$/i;
 
 function isVideoPlatformPage(url) {
   try {
@@ -12,26 +12,72 @@ function isVideoPlatformPage(url) {
     if (!VIDEO_PLATFORMS.test(u.hostname)) return false;
     // must look like a watch/video page, not the homepage
     const p = u.pathname;
-    if (/youtube\.com$/i.test(u.hostname)) return /\/watch|\/shorts\//.test(p + u.search) || u.searchParams.has('v');
+    if (/youtube\.com$/i.test(u.hostname)) return /\/watch|\/shorts\/|\/live\//.test(p + u.search) || u.searchParams.has('v');
     if (/youtu\.be$/i.test(u.hostname)) return p.length > 1;
-    if (/tiktok\.com$/i.test(u.hostname)) return /\/video\/|\/@/.test(p);
+    if (/tiktok\.com$/i.test(u.hostname)) return /\/video\//.test(p);
+    if (/douyin\.com$/i.test(u.hostname)) return /\/video\//.test(p) || u.searchParams.has('modal_id');
     if (/(twitter|x)\.com$/i.test(u.hostname)) return /\/status\//.test(p);
     if (/reddit\.com$/i.test(u.hostname)) return /\/comments\//.test(p);
-    if (/bilibili\.com$/i.test(u.hostname)) return /\/video\//.test(p);
+    if (/bilibili\.com$/i.test(u.hostname)) return /\/video\/|\/bangumi\/play\//.test(p);
+    if (/acfun\.cn$/i.test(u.hostname)) return /\/v\/ac\d+/i.test(p);
     return p.length > 1;
   } catch (e) { return false; }
 }
 
-const RES_EXT = /\.(mp4|mkv|avi|mov|flv|webm|ts|m4v|3gp|mp3|flac|wav|aac|m4a|ogg|opus|zip|rar|7z|tar|gz|xz|bz2|iso|exe|msi|dmg|apk|deb|rpm|pdf|docx?|xlsx?|pptx?|epub|mobi|azw3|psd|ai|sketch|torrent)(\?|$)/i;
+const RES_EXT = /\.(mp4|mkv|avi|mov|flv|webm|m4v|3gp|wmv|rmvb|mp3|flac|wav|aac|m4a|ogg|opus|wma|zip|rar|7z|tar|gz|tgz|xz|bz2|iso|exe|msi|dmg|pkg|apk|deb|rpm|appimage|pdf|docx?|xlsx?|pptx?|epub|mobi|azw3|psd|ai|sketch|torrent)([?#]|$)/i;
+const JUNK_EXT = /\.(js|mjs|cjs|css|html?|shtml|php|asp|aspx|jsp|json|jsonl|map|wasm|woff2?|ttf|otf|eot|svg|ico|png|jpe?g|gif|webp|avif|bmp|cur|vtt|srt|ass|ssa|key|ts|m4s|m4f|cmf[va]|fmp4)([?#]|$)/i;
+const JUNK_URL = /(doubleclick\.net|googlesyndication|google-analytics|googletagmanager|facebook\.com\/tr|videoplayback|googlevideo\.com|\/(telemetry|metrics|analytics|beacon|log_event|collect|ping|heartbeat|badge_count)([/?#]|$)|settings\.json([?#]|$)|[?&](range|sq|rn|rbuf|itag)=|\/(seg|chunk|frag)[-_]?\d+\.)/i;
 const MEDIA_MIME = /^(video|audio)\//i;
 const STREAM_MIME = /(mpegurl|dash\+xml)/i;
-const DOC_MIME = /(application\/(zip|x-rar|x-7z|octet-stream|pdf|vnd\.|x-msdownload|x-apple-diskimage))/i;
+// 仅匹配明确的文档/压缩包/安装包 MIME，不再把通用 application/octet-stream 或任意 application/vnd.* 全收进来
+const DOC_MIME = /^application\/(pdf|zip|x-zip-compressed|x-rar-compressed|vnd\.rar|x-7z-compressed|x-tar|gzip|x-gzip|x-bzip2|x-xz|x-iso9660-image|x-msdownload|x-msi|x-apple-diskimage|vnd\.android\.package-archive|x-bittorrent|msword|vnd\.ms-excel|vnd\.ms-powerpoint|vnd\.openxmlformats-officedocument\.|epub\+zip)/i;
 
 // Minimum size (bytes) for a plain media file to be captured when not an attachment
-const MIN_MEDIA_SIZE = 200 * 1024;
+const MIN_MEDIA_SIZE = 100 * 1024;
+const MIN_DOC_SIZE = 4 * 1024;
 
 const tabResources = new Map(); // tabId -> Map(url -> resource)
-const tabInfo = new Map();      // tabId -> { title, pageUrl }
+const tabInfo = new Map();      // tabId -> { title, pageUrl, isVideoPlatform }
+const hydratingTabs = new Set();
+
+function hydrateTabInfo(tabId) {
+  if (tabId < 0 || tabInfo.has(tabId) || hydratingTabs.has(tabId)) return;
+  hydratingTabs.add(tabId);
+  chrome.tabs.get(tabId, (tab) => {
+    hydratingTabs.delete(tabId);
+    if (chrome.runtime.lastError || !tab || !tab.url) return;
+    const url = tab.url;
+    const isVP = isVideoPlatformPage(url);
+    const cur = pageKey(url);
+    if (!tabInfo.has(tabId)) {
+      tabInfo.set(tabId, { title: tab.title || '', pageUrl: url, isVideoPlatform: isVP });
+    }
+    const map = tabResources.get(tabId);
+    if (!map) return;
+    if (isBlacklisted(url, extSettings)) {
+      tabResources.delete(tabId);
+      updateBadge(tabId);
+      return;
+    }
+    if (isVP) {
+      for (const [k, r] of map) {
+        if (r.kind !== 'video-platform') map.delete(k);
+      }
+      addResource(tabId, {
+        url,
+        filename: sanitize(cleanTitle(tab.title, url)) + '.mp4',
+        mime: 'video/*', size: null, kind: 'video-platform', category: 'video', tag: '在线视频',
+        referer: url,
+        ownerPage: cur,
+      });
+      updateBadge(tabId);
+      return;
+    }
+    for (const r of map.values()) {
+      if (!r.ownerPage) r.ownerPage = cur;
+    }
+  });
+}
 
 function keyFor(url) { return url.split('#')[0]; }
 
@@ -47,16 +93,16 @@ function filenameFromUrl(url, fallbackExt) {
   } catch (e) { return 'download'; }
 }
 
-function classify(mime, url) {
-  const u = url.toLowerCase();
-  if (/mpegurl/i.test(mime) || /\.m3u8/.test(u)) return { kind: 'hls', tag: '视频流(HLS)' };
-  if (/dash\+xml/i.test(mime) || /\.mpd/.test(u)) return { kind: 'dash', tag: '视频流(DASH)' };
-  if (/^video\//i.test(mime) || /\.(mp4|mkv|webm|flv|mov|avi|ts|m4v)/.test(u)) return { kind: 'http', tag: '视频' };
-  if (/^audio\//i.test(mime) || /\.(mp3|flac|m4a|aac|wav|ogg|opus)/.test(u)) return { kind: 'http', tag: '音频' };
-  if (/\.(zip|rar|7z|tar|gz|xz|bz2|iso)/.test(u)) return { kind: 'http', tag: '压缩包' };
-  if (/\.(exe|msi|dmg|apk|deb|rpm)/.test(u)) return { kind: 'http', tag: '程序' };
-  if (/\.(pdf|docx?|xlsx?|pptx?|epub|mobi)/.test(u)) return { kind: 'http', tag: '文档' };
-  return { kind: 'http', tag: '文件' };
+function classify(mime, url, filename) {
+  const u = ((url || '') + ' ' + (filename || '')).toLowerCase();
+  if (/mpegurl/i.test(mime) || /\.m3u8([?#\s]|$)/.test(u)) return { kind: 'hls', category: 'video', tag: 'HLS流' };
+  if (/dash\+xml/i.test(mime) || /\.mpd([?#\s]|$)/.test(u)) return { kind: 'dash', category: 'video', tag: 'DASH流' };
+  if (/^video\//i.test(mime) || /\.(mp4|mkv|webm|flv|mov|avi|m4v|3gp|wmv|rmvb)([?#\s]|$)/.test(u)) return { kind: 'http', category: 'video', tag: '视频' };
+  if (/^audio\//i.test(mime) || /\.(mp3|flac|m4a|aac|wav|ogg|opus|wma)([?#\s]|$)/.test(u)) return { kind: 'http', category: 'audio', tag: '音频' };
+  if (/application\/(zip|x-zip|x-rar|vnd\.rar|x-7z|x-tar|gzip|x-gzip|x-bzip2|x-xz|x-iso9660)/i.test(mime) || /\.(zip|rar|7z|tar|gz|tgz|xz|bz2|iso)([?#\s]|$)/.test(u)) return { kind: 'http', category: 'archive', tag: '压缩包' };
+  if (/application\/(x-msdownload|x-msi|x-apple-diskimage|vnd\.android\.package-archive)/i.test(mime) || /\.(exe|msi|dmg|pkg|apk|deb|rpm|appimage)([?#\s]|$)/.test(u)) return { kind: 'http', category: 'program', tag: '程序' };
+  if (/application\/(pdf|msword|vnd\.ms-|vnd\.openxmlformats|epub\+zip)/i.test(mime) || /\.(pdf|docx?|xlsx?|pptx?|epub|mobi|azw3)([?#\s]|$)/.test(u)) return { kind: 'http', category: 'document', tag: '文档' };
+  return { kind: 'http', category: 'other', tag: '其他' };
 }
 
 function addResource(tabId, res) {
@@ -69,12 +115,19 @@ function addResource(tabId, res) {
   // later to tell which page a resource came from — the stamp can.
   if (!res.ownerPage) {
     const info = tabInfo.get(tabId);
-    res.ownerPage = pageKey((info && info.pageUrl) || res.url);
+    if (info && info.pageUrl) {
+      res.ownerPage = pageKey(info.pageUrl);
+    } else {
+      res.ownerPage = null;
+      hydrateTabInfo(tabId);
+    }
   }
-  // For streams, dedupe by manifest; upgrade if we learn size later
+  // For streams/media, dedupe by URL; upgrade size/category/filename if we learn better metadata later
   if (map.has(k)) {
     const prev = map.get(k);
-    if (res.size && !prev.size) prev.size = res.size;
+    if (res.size && (!prev.size || res.size > prev.size)) prev.size = res.size;
+    if (res.category && !prev.category) prev.category = res.category;
+    if (res.mime && !prev.mime) prev.mime = res.mime;
     return;
   }
   map.set(k, res);
@@ -89,8 +142,11 @@ function pruneToPage(tabId, url) {
   if (!map) return;
   const cur = pageKey(url);
   for (const [k, r] of map) {
-    const owner = r.ownerPage || pageKey(r.url);
-    if (owner !== cur) map.delete(k);
+    if (r.ownerPage == null) {
+      r.ownerPage = cur;
+      continue;
+    }
+    if (r.ownerPage !== cur) map.delete(k);
   }
   updateBadge(tabId);
 }
@@ -109,52 +165,68 @@ function updateBadge(tabId) {
 // ---- Header-based sniffing ----
 chrome.webRequest.onHeadersReceived.addListener(
   (details) => {
-    if (details.type === 'main_frame') return;
+    if (details.type === 'main_frame' || details.tabId < 0) return;
+    // 跳过非 2xx 响应（如 204 空响应、302 跳转、403/404 失败请求）
+    if (typeof details.statusCode === 'number' && (details.statusCode < 200 || details.statusCode >= 300 || details.statusCode === 204)) return;
     const url = details.url;
-    // 黑名单站点：完全不嗅探
+    const info0 = tabInfo.get(details.tabId);
+    // 黑名单站点：完全不嗅探（同时检查资源 URL 与所属页面 URL）
     if (isBlacklisted(url, extSettings)) return;
+    if (info0 && info0.pageUrl && isBlacklisted(info0.pageUrl, extSettings)) return;
 
     // On a video-platform tab, DON'T sniff individual fragments/manifests/API
     // responses — yt-dlp handles the whole page. Surfacing every .m3u8/.m4s/
     // videoplayback chunk just produces junk the user can't use.
-    const info0 = tabInfo.get(details.tabId);
     if (info0 && info0.isVideoPlatform) return;
 
     const headers = details.responseHeaders || [];
-    let mime = '', size = null, disp = '';
+    let mime = '', size = null, totalSize = null, disp = '';
     for (const h of headers) {
       const n = h.name.toLowerCase();
-      if (n === 'content-type') mime = h.value || '';
-      else if (n === 'content-length') size = parseInt(h.value, 10);
+      if (n === 'content-type') mime = (h.value || '').split(';')[0].trim();
+      else if (n === 'content-length') {
+        const parsed = parseInt(h.value, 10);
+        if (Number.isFinite(parsed) && parsed >= 0) size = parsed;
+      }
+      else if (n === 'content-range') {
+        // HTTP 206 Partial Content: bytes 0-65535/15482910 -> 提取真实总大小，避免误丢分片加载的 MP4/MP3
+        const crm = /\/(\d+)\s*$/.exec(h.value || '');
+        if (crm) {
+          const parsedTotal = parseInt(crm[1], 10);
+          if (Number.isFinite(parsedTotal) && parsedTotal > 0) totalSize = parsedTotal;
+        }
+      }
       else if (n === 'content-disposition') disp = h.value || '';
     }
-    const isStream = STREAM_MIME.test(mime) || /\.(m3u8|mpd)(\?|$)/i.test(url);
-    const isMedia = MEDIA_MIME.test(mime);
+    const effectiveSize = totalSize != null ? totalSize : size;
+
+    let dispFilename = '';
+    const dm = /filename\*?=(?:UTF-8'')?"?([^;"]+)"?/i.exec(disp);
+    if (dm) { try { dispFilename = decodeURIComponent(dm[1]).trim(); } catch (e) { dispFilename = dm[1].trim(); } }
+
+    const isStream = STREAM_MIME.test(mime) || /\.(m3u8|mpd)([?#]|$)/i.test(url);
+    const isMedia = MEDIA_MIME.test(mime) && !/^video\/mp2t$/i.test(mime);
     const isAttachment = /attachment/i.test(disp);
-    const isResExt = RES_EXT.test(url);
+    const isResExt = RES_EXT.test(url) || (dispFilename ? RES_EXT.test(dispFilename) : false);
     const isDoc = DOC_MIME.test(mime);
 
     if (!(isStream || isMedia || isAttachment || isResExt || isDoc)) return;
 
-    // ---- Junk filters: skip streaming fragments that aren't downloadable on their own ----
-    // HLS/DASH media segments (.ts, .m4s, fragmented mp4 chunks)
-    if (/\.(ts|m4s)(\?|$)/i.test(url) && !isAttachment) return;
-    // YouTube/Google videoplayback chunked ranges (never a whole file)
-    if (/videoplayback|googlevideo\.com/i.test(url) && !isAttachment) return;
-    // DASH/CMAF init & media segments by query hints
-    if (/[?&](range|sq|rn|rbuf|itag)=/i.test(url) && !isAttachment) return;
-    // API/JSON/telemetry that happens to have octet-stream mime
-    if (/\/api\/|\.json(\?|$)|badge_count|settings\.json/i.test(url) && !isAttachment && !isResExt && !isMedia && !isStream) return;
-    // m3u8: 只跳过明确是"分段子列表"的极小文件；master/带清晰度信息的保留。
-    // 放宽阈值，避免把真正的清单当噪音丢掉（很多网站的 master playlist 只有几百字节）。
-    if (/\.m3u8(\?|$)/i.test(url) && size != null && size < 200 && !/master|playlist|index/i.test(url)) return;
-    // skip small non-attachment media fragments (e.g. MSE byte-range probes)
-    if (isMedia && !isStream && !isAttachment && size != null && size < MIN_MEDIA_SIZE) return;
+    // ---- Junk filters: skip non-downloadable web assets, telemetry, and streaming segments ----
+    if (!isAttachment) {
+      if (JUNK_URL.test(url)) return;
+      if (!isStream && JUNK_EXT.test(url)) return;
+      // 跳过 JSON/文本/网页类型伪装成下载资源
+      if (!isStream && /^(text\/|application\/(json|javascript|ecmascript|xml|xhtml|x-www-form-urlencoded|grpc|protobuf))/i.test(mime)) return;
+      // m3u8: 仅跳过明确极小的无名片段列表，保留 master/playlist/index
+      if (/\.m3u8([?#]|$)/i.test(url) && size != null && size < 120 && !/master|playlist|index/i.test(url)) return;
+      // 使用 effectiveSize（含 206 Content-Range 总大小）判断媒体大小，防止误丢大视频的首包 Range 请求
+      if (isMedia && !isStream && effectiveSize != null && effectiveSize < MIN_MEDIA_SIZE) return;
+      if (isDoc && !isMedia && !isStream && effectiveSize != null && effectiveSize < MIN_DOC_SIZE) return;
+    }
 
-    const cls = classify(mime, url);
-    let filename = filenameFromUrl(url, cls.kind === 'hls' || cls.kind === 'dash' ? 'mp4' : '');
-    const m = /filename\*?=(?:UTF-8'')?"?([^;"]+)"?/i.exec(disp);
-    if (m) { try { filename = decodeURIComponent(m[1]); } catch (e) { filename = m[1]; } }
+    const cls = classify(mime, url, dispFilename);
+    let filename = dispFilename || filenameFromUrl(url, cls.kind === 'hls' || cls.kind === 'dash' ? 'mp4' : '');
     // name streams after the page title when the manifest name is generic
     if ((cls.kind === 'hls' || cls.kind === 'dash')) {
       const info = tabInfo.get(details.tabId);
@@ -163,8 +235,8 @@ chrome.webRequest.onHeadersReceived.addListener(
       }
     }
     addResource(details.tabId, {
-      url, filename, mime, size: Number.isFinite(size) ? size : null,
-      kind: cls.kind, tag: cls.tag,
+      url, filename, mime, size: Number.isFinite(effectiveSize) ? effectiveSize : null,
+      kind: cls.kind, category: cls.category, tag: cls.tag,
       referer: tabInfo.get(details.tabId)?.pageUrl || details.initiator || '',
     });
   },
@@ -223,11 +295,17 @@ function syncTab(tabId, url, title) {
   // tabInfo to the new URL, making a "did it change?" check silently useless.
   pruneToPage(tabId, url);
 
+  if (isBlacklisted(url, extSettings)) {
+    tabResources.delete(tabId);
+    updateBadge(tabId);
+    return;
+  }
+
   if (isVP) {
     addResource(tabId, {
       url,
       filename: sanitize(cleanTitle(title || (prev && prev.title), url)) + '.mp4',
-      mime: 'video/*', size: null, kind: 'video-platform', tag: '在线视频',
+      mime: 'video/*', size: null, kind: 'video-platform', category: 'video', tag: '在线视频',
       referer: url,
       ownerPage: pageKey(url),
     });
@@ -298,16 +376,39 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     return true;
   }
   if (msg.type === 'domMedia' && Array.isArray(msg.items)) {
-    // On video-platform tabs, ignore DOM/blob noise — yt-dlp handles the page.
+    if (tabId >= 0 && !tabInfo.has(tabId) && sender.tab && sender.tab.url) {
+      tabInfo.set(tabId, {
+        title: sender.tab.title || '',
+        pageUrl: sender.tab.url,
+        isVideoPlatform: isVideoPlatformPage(sender.tab.url),
+      });
+    }
+    // On video-platform tabs or blacklisted pages, ignore DOM/blob noise.
     const ti = tabInfo.get(tabId);
-    if (ti && ti.isVideoPlatform) { reply && reply({ ok: true }); return true; }
+    const pageUrl = (ti && ti.pageUrl) || (sender.tab && sender.tab.url) || '';
+    if ((ti && ti.isVideoPlatform) || (pageUrl && isBlacklisted(pageUrl, extSettings))) {
+      reply && reply({ ok: true });
+      return true;
+    }
     for (const it of msg.items) {
       if (!it.url || it.url.startsWith('blob:') || it.url.startsWith('data:')) {
         // blob/MSE without a real URL: skip silently (was noisy "需嗅探manifest").
         continue;
       }
+      if (isBlacklisted(it.url, extSettings) || (it.pageUrl && isBlacklisted(it.pageUrl, extSettings))) continue;
+      if (JUNK_URL.test(it.url) || (!STREAM_MIME.test(it.mime || '') && !/\.(m3u8|mpd)([?#]|$)/i.test(it.url) && JUNK_EXT.test(it.url))) continue;
       const cls = classify(it.mime || '', it.url);
-      addResource(tabId, { url: it.url, filename: filenameFromUrl(it.url, 'mp4'), mime: it.mime || '', size: null, kind: cls.kind, tag: cls.tag, referer: it.pageUrl || '' });
+      addResource(tabId, {
+        url: it.url,
+        filename: filenameFromUrl(it.url, cls.kind === 'hls' || cls.kind === 'dash' ? 'mp4' : ''),
+        mime: it.mime || '',
+        size: null,
+        kind: cls.kind,
+        category: cls.category,
+        tag: cls.tag,
+        referer: it.pageUrl || pageUrl || '',
+        ownerPage: pageUrl ? pageKey(pageUrl) : undefined,
+      });
     }
     reply && reply({ ok: true });
     return true;
@@ -335,7 +436,10 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     });
     return true; // keep the message channel open for the async reply
   }
-  if (msg.type === 'send') { sendToFreeDM(msg.items); reply({ ok: true }); return true; }
+  if (msg.type === 'send') {
+    sendToFreeDM(msg.items).then((ok) => reply && reply({ ok })).catch(() => reply && reply({ ok: false }));
+    return true;
+  }
   if (msg.type === 'clear') { tabResources.delete(msg.tabId); updateBadge(msg.tabId); reply({ ok: true }); return true; }
 });
 
@@ -404,9 +508,9 @@ function extOf(item) {
 }
 function shouldIntercept(item, settings) {
   if (!settings.takeover) return false;
-  const url = item.url || item.finalUrl || '';
+  const url = item.finalUrl || item.url || '';
   if (!/^https?:/i.test(url)) return false;           // skip blob:, data:, file:
-  if (isBlacklisted(url, settings)) return false;     // 黑名单站点不接管
+  if (isBlacklisted(url, settings) || (item.referrer && isBlacklisted(item.referrer, settings))) return false;     // 黑名单站点不接管
   if (item.byExtensionId) return false;               // downloads from other extensions
   // size gate (Chrome gives fileSize when known; -1/0 = unknown → allow)
   if (settings.minSize > 0 && item.fileSize > 0 && item.fileSize < settings.minSize * 1024 * 1024) return false;
@@ -439,10 +543,11 @@ function applyStored(r) {
     });
   } catch (e) {}
 }
-chrome.storage.local.get(['takeover','categories','customExt','minSize'], applyStored);
+const STORAGE_KEYS = ['takeover', 'categories', 'customExt', 'minSize', 'blacklist'];
+chrome.storage.local.get(STORAGE_KEYS, applyStored);
 chrome.storage.onChanged.addListener((ch) => {
   const patch = {};
-  for (const k of ['takeover','categories','customExt','minSize']) if (ch[k]) patch[k] = ch[k].newValue;
+  for (const k of STORAGE_KEYS) if (ch[k]) patch[k] = ch[k].newValue;
   applyStored(patch);
 });
 
@@ -457,7 +562,8 @@ if (chrome.downloads && chrome.downloads.onDeterminingFilename) {
       if (!fname) fname = 'download';
       // cancel + erase the browser's own download, then send to TDM
       chrome.downloads.cancel(item.id, () => {
-        chrome.downloads.erase({ id: item.id }, () => {});
+        void chrome.runtime.lastError;
+        chrome.downloads.erase({ id: item.id }, () => { void chrome.runtime.lastError; });
       });
       // figure out the source tab for a Referer hint
       chrome.tabs.query({ active: true, lastFocusedWindow: true }, (tabs) => {
@@ -474,13 +580,23 @@ if (chrome.downloads && chrome.downloads.onDeterminingFilename) {
 }
 
 // ---- context menu ----
+let menuCreating = false;
+let menuPending = false;
+function safeCreateMenu(opts) {
+  chrome.contextMenus.create(opts, () => { void chrome.runtime.lastError; });
+}
 function createMenus() {
-  // 先清空再创建，避免重复 id 报错
+  if (menuCreating) { menuPending = true; return; }
+  menuCreating = true;
+  // 先清空再创建，串行化避免并发 removeAll/create 导致重复 id 报错
   chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({ id: 'freedm-dl', title: '使用 TDM Fast 下载此链接', contexts: ['link', 'video', 'audio', 'image'] });
-    chrome.contextMenus.create({ id: 'freedm-video', title: '使用 TDM Fast 下载此视频（YouTube/X/TikTok等）', contexts: ['page'] });
-    chrome.contextMenus.create({ id: 'freedm-all', title: '嗅探本页全部资源到 TDM Fast', contexts: ['page', 'action'] });
-    chrome.contextMenus.create({ id: 'freedm-toggle', title: '接管视频/音频下载', type: 'checkbox', checked: extSettings.takeover, contexts: ['action'] });
+    void chrome.runtime.lastError;
+    safeCreateMenu({ id: 'freedm-dl', title: '使用 TDM Fast 下载此链接', contexts: ['link', 'video', 'audio', 'image'] });
+    safeCreateMenu({ id: 'freedm-video', title: '使用 TDM Fast 下载此视频（YouTube/X/TikTok等）', contexts: ['page'] });
+    safeCreateMenu({ id: 'freedm-all', title: '嗅探本页全部资源到 TDM Fast', contexts: ['page', 'action'] });
+    safeCreateMenu({ id: 'freedm-toggle', title: '接管视频/音频下载', type: 'checkbox', checked: extSettings.takeover, contexts: ['action'] });
+    menuCreating = false;
+    if (menuPending) { menuPending = false; createMenus(); }
   });
 }
 chrome.runtime.onInstalled.addListener(createMenus);
@@ -494,6 +610,10 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
     if (tab && tab.url) sendToFreeDM([{ url: tab.url, filename: sanitize(tab.title || 'video') + '.mp4', kind: 'video-platform', referer: tab.url }]);
     else notify('无法下载', '未获取到当前页面地址。');
   } else if (info.menuItemId === 'freedm-all') {
+    if (!tab || tab.id == null) {
+      notify('未发现资源', '未获取到当前标签页。');
+      return;
+    }
     const map = tabResources.get(tab.id);
     if (map && map.size) sendToFreeDM([...map.values()]);
     else notify('未发现资源', '当前页面还没有嗅探到可下载资源。');
@@ -505,20 +625,33 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 });
 
 async function sendToFreeDM(items) {
+  if (!Array.isArray(items) || !items.length) return false;
   // attach a referer header hint so protected media downloads succeed
-  const payload = items.map((it) => ({
-    url: it.url, filename: it.filename, kind: it.kind, mime: it.mime, size: it.size,
+  const payload = items.filter((it) => it && it.url).map((it) => ({
+    url: it.url,
+    filename: it.filename || filenameFromUrl(it.url) || 'download',
+    kind: it.kind,
+    mime: it.mime,
+    size: it.size,
     headers: it.referer ? { Referer: it.referer } : undefined,
   }));
+  if (!payload.length) return false;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 5000);
   try {
     const res = await fetch(FREEDM_ENDPOINT, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload.length === 1 ? payload[0] : { items: payload }),
+      signal: ctrl.signal,
     });
     if (!res.ok) throw new Error('bad status');
     notify('已发送到 TDM Fast', payload.length === 1 ? payload[0].filename : payload.length + ' 个资源');
+    return true;
   } catch (e) {
     notify('发送失败', '请确认 TDM Fast 下载器正在运行（端口 37651）。');
+    return false;
+  } finally {
+    clearTimeout(timer);
   }
 }
 

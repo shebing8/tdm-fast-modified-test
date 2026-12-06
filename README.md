@@ -2,7 +2,7 @@
 
 ## Chrome 插件独立下载与详细安装教程
 
-[ZIP](https://github.com/yangshulin2333/tdm-fast-modified-test/releases/download/v1.0.0-test.1/TDM-Fast-Chrome-extension-4.0.0.zip) · [教程 / Guide](docs/CHROME_EXTENSION.md) · [插件文件 / Extension files](chrome-extension/)
+[ZIP](https://github.com/shebing8/tdm-fast-modified-test/releases/download/v1.0.0-test.1/TDM-Fast-Chrome-extension-4.0.0.zip) · [教程 / Guide](docs/CHROME_EXTENSION.md) · [插件文件 / Extension files](chrome-extension/)
 
 
 中文 | [English](README_EN.md)
@@ -11,7 +11,7 @@
 
 ## 下载
 
-[下载测试版及 SHA-256 校验文件](https://github.com/yangshulin2333/tdm-fast-modified-test/releases/tag/v1.0.0-test.1)
+[下载测试版及 SHA-256 校验文件](https://github.com/shebing8/tdm-fast-modified-test/releases/tag/v1.0.0-test.1)
 
 下载 `TDM-Fast-1.0.0-modified-test.zip`。这是预发布测试版，存在下述已知问题。
 
