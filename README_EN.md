@@ -2,7 +2,7 @@
 
 ## Chrome extension download and installation guide
 
-[ZIP](https://github.com/yangshulin2333/tdm-fast-modified-test/releases/download/v1.0.0-test.1/TDM-Fast-Chrome-extension-4.0.0.zip) · [教程 / Guide](docs/CHROME_EXTENSION_EN.md) · [插件文件 / Extension files](chrome-extension/)
+[ZIP](https://github.com/shebing8/tdm-fast-modified-test/releases/download/v1.0.0-test.1/TDM-Fast-Chrome-extension-4.0.0.zip) · [教程 / Guide](docs/CHROME_EXTENSION_EN.md) · [插件文件 / Extension files](chrome-extension/)
 
 
 [中文](README.md) | English
@@ -11,7 +11,7 @@ An experimental, unofficial modified distribution of TDM Fast 1.0.0. This is not
 
 ## Download
 
-[Download the prerelease and SHA-256 checksum](https://github.com/yangshulin2333/tdm-fast-modified-test/releases/tag/v1.0.0-test.1)
+[Download the prerelease and SHA-256 checksum](https://github.com/shebing8/tdm-fast-modified-test/releases/tag/v1.0.0-test.1)
 
 Choose `TDM-Fast-1.0.0-modified-test.zip`. Read the known issues before use.
 

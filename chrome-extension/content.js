@@ -164,13 +164,22 @@
   }
 
   function positionOverlay(video) {
-    const el = buildOverlay();
+    if (!video || !video.isConnected) {
+      if (overlayEl) overlayEl.style.display = 'none';
+      overlayTarget = null;
+      return;
+    }
     const r = video.getBoundingClientRect();
+    if (r.width < 120 || r.height < 80 || r.bottom <= 0 || r.top >= window.innerHeight || r.right <= 0 || r.left >= window.innerWidth) {
+      if (overlayEl) overlayEl.style.display = 'none';
+      return;
+    }
+    const el = buildOverlay();
     el.style.display = 'block';
     el.style.top = Math.max(6, r.top + 10) + 'px';
     // right-align inside the video, clamped to viewport
     const w = el.offsetWidth || 130;
-    el.style.left = Math.min(window.innerWidth - w - 6, r.right - w - 10) + 'px';
+    el.style.left = Math.max(6, Math.min(window.innerWidth - w - 6, r.right - w - 10)) + 'px';
   }
 
   function showOverlayFor(video) {
@@ -315,12 +324,31 @@
         const a = p.querySelector && p.querySelector('a[href*="/status/"],a[href*="/watch?v="],a[href*="/video/"],a[href*="/shorts/"]');
         if (a) {
           const href = a.getAttribute('href');
-          const full = href.startsWith('http') ? href : location.origin + href;
-          return full.split('?')[0];
+          try {
+            const u = new URL(href, location.origin);
+            if (/\/watch$/i.test(u.pathname) && u.searchParams.has('v')) {
+              return u.origin + u.pathname + '?v=' + encodeURIComponent(u.searchParams.get('v'));
+            }
+            return u.origin + u.pathname;
+          } catch (e) {
+            return href.startsWith('http') ? href : location.origin + href;
+          }
         }
       }
     }
     return location.href; // give up → page URL (correct on permalink pages)
+  }
+
+  function sanitizeFilename(s) {
+    return (s || 'video').replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 80) || 'video';
+  }
+  function filenameFromMediaUrl(url) {
+    try {
+      const u = new URL(url, location.href);
+      const name = decodeURIComponent(u.pathname.split('/').pop() || '');
+      if (name && name.includes('.')) return sanitizeFilename(name);
+    } catch (e) {}
+    return sanitizeFilename(document.title || 'video') + '.mp4';
   }
 
   function triggerDownload(video) {
@@ -335,18 +363,19 @@
       const r = video.getBoundingClientRect();
       if (r.width && r.height) { px = r.left + r.width / 2; py = r.top + r.height / 2; }
     }
+    const safeTitle = sanitizeFilename(document.title || 'video') + '.mp4';
     let payload;
     if (isPlatform) {
       const postUrl = resolvePostUrl(video, px, py);
-      payload = { url: postUrl, kind: 'video-platform', filename: (document.title || 'video') + '.mp4' };
+      payload = { url: postUrl, kind: 'video-platform', filename: safeTitle, referer: location.href };
     } else {
       const src = (video && (video.currentSrc || video.src)) ||
         (video && video.querySelector('source') && video.querySelector('source').src) || '';
       if (!src || src.startsWith('blob:')) {
         const postUrl = resolvePostUrl(video, px, py);
-        payload = { url: postUrl, kind: 'video-platform', filename: (document.title || 'video') + '.mp4' };
+        payload = { url: postUrl, kind: 'video-platform', filename: safeTitle, referer: location.href };
       } else {
-        payload = { url: src, kind: null };
+        payload = { url: src, kind: null, filename: filenameFromMediaUrl(src), referer: location.href };
       }
     }
     log('triggerDownload ->', payload.url);
@@ -401,7 +430,8 @@
   } // end top-frame-only overlay block
 
   const obs = new MutationObserver(() => { clearTimeout(obs._t); obs._t = setTimeout(() => { scan(); }, 600); });
-  if (document.body) obs.observe(document.body, { childList: true, subtree: true });
+  const obsRoot = document.body || document.documentElement;
+  if (obsRoot) obs.observe(obsRoot, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
   document.addEventListener('DOMContentLoaded', () => { scan(); });
   window.addEventListener('load', () => { scan(); });
   setTimeout(() => { scan(); }, 1500);

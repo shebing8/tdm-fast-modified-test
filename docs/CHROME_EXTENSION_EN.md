@@ -4,7 +4,7 @@
 
 ## Download and extract
 
-[Download the standalone extension ZIP](https://github.com/yangshulin2333/tdm-fast-modified-test/releases/download/v1.0.0-test.1/TDM-Fast-Chrome-extension-4.0.0.zip)
+[Download the standalone extension ZIP](https://github.com/shebing8/tdm-fast-modified-test/releases/download/v1.0.0-test.1/TDM-Fast-Chrome-extension-4.0.0.zip)
 
 The extension is named **TDM Fast 资源嗅探**, version **4.0.0**. The desktop app has a separate version, 1.0.0. These unchanged extension files are extracted from the published desktop archive. The extension interface remains Chinese; this guide provides English button explanations.
 
